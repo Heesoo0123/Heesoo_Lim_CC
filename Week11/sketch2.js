@@ -724,6 +724,8 @@ function drawFish(x, y, s) {
 
 async function mousePressed() {
 
+  console.log("Mouse clicked");
+
   aquariumVideo.loop();
   aquariumVideo.speed(10);
 
@@ -731,41 +733,17 @@ async function mousePressed() {
 
     try {
 
-      if (!audioContext) {
+      console.log("Starting audio...");
 
-        audioContext = new AudioContext();
-
-        analyser =
-          audioContext.createAnalyser();
-
-        analyser.fftSize = 1024;
-
-        let source =
-          audioContext.createMediaElementSource(
-            sound
-          );
-
-        source.connect(analyser);
-
-        analyser.connect(
-          audioContext.destination
-        );
-
-        audioData =
-          new Float32Array(analyser.fftSize);
-      }
-
-      await audioContext.resume();
       await sound.play();
 
       soundStarted = true;
 
+      console.log("Audio playing");
+
     } catch (error) {
 
-      console.error(
-        "Audio playback failed:",
-        error
-      );
+      console.error(error);
     }
   }
 }
