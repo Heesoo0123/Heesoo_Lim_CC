@@ -76,7 +76,7 @@ function setup() {
   aquariumVideo.speed(10);
 
   // Underwater audio
-  sound = new Audio("underwater.mp3");
+  sound = new Audio("Underwater.mp3");
 
   sound.loop = true;
   sound.volume = 0.5;
