@@ -87,38 +87,120 @@ async function startCamera() {
 
   if (cameraStarted) return;
 
-  startButton.html("Loading...");
+  let stream;
+  let stage = "Camera";
+
   startButton.attribute("disabled", "");
 
   try {
 
-    handPose = await ml5.handPose({
+    // STEP 1: Check camera access
+    console.log("[1] Requesting camera");
+
+    startButton.html("Opening Camera...");
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        width: { ideal: 640 },
+        height: { ideal: 480 }
+      }
+    });
+
+    console.log("[1] Camera connected");
+    console.log("Camera:", stream.getVideoTracks()[0].label);
+
+    // STEP 2: Check video playback
+    stage = "Video playback";
+
+    video = createVideo([]);
+
+    video.elt.muted = true;
+    video.elt.playsInline = true;
+    video.elt.srcObject = stream;
+
+    video.size(640, 480);
+    video.hide();
+
+    await video.elt.play();
+
+    console.log("[2] Video playing");
+
+    console.log(
+      "Video resolution:",
+      video.elt.videoWidth,
+      video.elt.videoHeight
+    );
+
+    showCamera = true;
+
+    // STEP 3: Load HandPose
+    stage = "HandPose loading";
+
+    startButton.html("Loading HandPose...");
+
+    console.log("[3] Loading HandPose model");
+
+    handPose = ml5.handPose({
       maxHands: 2,
       flipped: true
     });
 
-    video = createCapture(VIDEO, () => {
+    await handPose.ready;
 
-      handPose.detectStart(video, results => {
-        hands = results;
-      });
+    console.log("[3] HandPose model ready");
 
-      cameraStarted = true;
-      startButton.hide();
+    // STEP 4: Test a single detection
+    stage = "First hand detection";
 
+    startButton.html("Testing HandPose...");
+
+    const firstResult = await handPose.detect(video.elt);
+
+    console.log("[4] First detection:", firstResult);
+
+    hands = firstResult;
+
+    // STEP 5: Start continuous tracking
+    stage = "Continuous hand tracking";
+
+    handPose.detectStart(video.elt, results => {
+      hands = results;
     });
 
-    video.size(320, 240);
-    video.hide();
+    console.log("[5] Continuous hand tracking started");
+
+    cameraStarted = true;
+    mouseMode = false;
+
+    startButton.hide();
 
   } catch (error) {
 
-    console.error(error);
+    console.error("Failed stage:", stage);
+    console.error(error.name, error.message);
+
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+    }
+
+    if (video) video.remove();
+
+    video = undefined;
+    hands = [];
+    cameraStarted = false;
 
     startButton.html("Retry Camera");
     startButton.removeAttribute("disabled");
 
+    alert(
+      stage + "\n" +
+      error.name + ": " +
+      error.message
+    );
+
   }
+
 }
 
 // ---------- Main Loop ----------

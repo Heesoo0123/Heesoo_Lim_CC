@@ -1,0 +1,1307 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>The Shape of Becoming</title>
+
+  <script src="https://cdn.jsdelivr.net/npm/p5@1.11.3/lib/p5.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ml5@1.2.1/dist/ml5.min.js"></script>
+
+  <link href="https://fonts.googleapis.com/css2?family=Alan+Sans:wght@300&display=swap"
+        rel="stylesheet">
+
+  <style>
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #60332c;
+      color: #f8f6ef;
+      font-family: "Alan Sans", sans-serif;
+      font-weight: 300;
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    header {
+      position: absolute;
+      top: 25px;
+      left: 35px;
+      right: 35px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 300;
+      margin: 0;
+    }
+
+    #artist {
+      font-size: 12px;
+      opacity: 0.7;
+      margin-top: 6px;
+    }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+    }
+
+    button {
+      background: transparent;
+      color: #f8f6ef;
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      padding: 10px 18px;
+      font-family: "Alan Sans", sans-serif;
+      font-weight: 300;
+      cursor: pointer;
+    }
+
+    button:hover,
+    button.active {
+      background: #f8f6ef;
+      color: #60332c;
+    }
+
+    footer {
+      position: absolute;
+      bottom: 25px;
+      left: 35px;
+      right: 35px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+      font-size: 12px;
+    }
+
+    #status {
+      opacity: 0.7;
+      margin-top: 5px;
+    }
+
+    #camera-preview {
+      position: absolute;
+      top: 100px;
+      left: 35px;
+      width: 160px;
+      display: none;
+      z-index: 5;
+    }
+
+    video {
+      width: 100%;
+      transform: scaleX(-1);
+    }
+
+  </style>
+</head>
+
+<body>
+
+  <header>
+    <div>
+      <h1>The Shape of Becoming</h1>
+      <div id="artist">Judi — Ceramic Artist</div>
+    </div>
+
+    <div class="controls">
+      <button id="jar" class="active" onclick="selectShape('jar')">
+        Jar
+      </button>
+
+      <button id="totem" onclick="selectShape('totem')">
+        Totem
+      </button>
+
+      <button id="camera-button" onclick="startCamera()">
+        Enable Hands
+      </button>
+    </div>
+  </header>
+
+  <div id="camera-preview">
+    <video id="webcam" autoplay muted playsinline></video>
+  </div>
+
+  <footer>
+    <div>
+      <div id="instruction">
+        Drag to shape the vessel.
+      </div>
+      <div id="status"></div>
+    </div>
+
+    <button onclick="resetVessel()">Build from Base</button>
+  </footer>
+
+<script>
+
+// ==========================================
+// 1. RESEARCH DATA
+// ==========================================
+
+const studioData = {
+
+  judi: {
+
+    artist: "Judi — Ceramic Artist",
+
+    color: "#60332c",
+
+    text: `
+      I started working with clay 54 years ago, during a
+      stressful period in my life. What began as a way to
+      unwind became something I would return to throughout
+      my life.
+
+      Even after all these years, I am still curious.
+      There is always something new to discover, something
+      I have not tried before, and something I do not yet
+      understand.
+
+      What I love about ceramics is its unpredictability.
+      I can shape the clay and prepare the surface,
+      but I cannot completely control what happens in the
+      fire. Sometimes things crack, sometimes they break,
+      and sometimes the results are more beautiful than
+      I could have imagined.
+
+      I enjoy finding ways to turn mistakes into something
+      intentional. A crack, an uneven surface, or an
+      unexpected pattern can become part of the beauty
+      of a piece.
+
+      Nature is also part of my creative process.
+      Fire, smoke, heat, and organic materials leave
+      their own marks. I create the conditions, but
+      I allow nature to participate in shaping the final work.
+
+      For me, making ceramics is a continuous process
+      of learning, experimenting, and discovering.
+      After 54 years, I am still learning.
+    `
+  }
+};
+
+let currentStudio = studioData.judi;
+
+let interviewText = currentStudio.text
+  .replace(/\s+/g, " ")
+  .trim();
+
+
+// ==========================================
+// 2. SETTINGS
+// ==========================================
+
+const LAYERS = 42;
+
+const DESIGN_WIDTH = 860;
+const DESIGN_HEIGHT = 740;
+
+const CENTER_X = DESIGN_WIDTH / 2;
+
+const BASE_Y = 680;
+const ROW_HEIGHT = 14.8;
+
+const MIN_WIDTH = 32;
+const MAX_WIDTH = 590;
+
+let layerWidths = [];
+let targetWidths = [];
+
+let activeLayers = LAYERS;
+let currentShape = "jar";
+
+let scaleFactor = 1;
+let offsetX = 0;
+let offsetY = 0;
+
+let previousRow = null;
+
+let glyphPositions = new Map();
+
+let handPose;
+let video;
+let stream;
+let hands = [];
+
+let cameraStarted = false;
+let cameraLoading = false;
+
+let smoothHandWidth = null;
+let smoothHandRow = null;
+
+
+// ==========================================
+// 3. SHAPE PROFILES
+// ==========================================
+
+// Each point:
+// [vertical position, width]
+
+// 0 = bottom
+// 1 = top
+
+const profiles = {
+
+  jar: [
+
+    [0.00, 218],
+    [0.04, 240],
+    [0.15, 310],
+    [0.29, 390],
+    [0.43, 436],
+    [0.56, 442],
+    [0.69, 406],
+    [0.80, 336],
+    [0.90, 244],
+    [1.00, 218]
+
+  ],
+
+  totem: [
+
+    [0.00, 42],
+    [0.055, 116],
+    [0.12, 170],
+    [0.20, 190],
+    [0.26, 157],
+
+    [0.31, 54],
+    [0.34, 175],
+    [0.365, 190],
+    [0.40, 58],
+
+    [0.46, 152],
+    [0.53, 192],
+    [0.60, 176],
+    [0.67, 62],
+
+    [0.70, 170],
+    [0.725, 174],
+    [0.76, 54],
+
+    [0.80, 125],
+    [0.87, 164],
+    [0.92, 138],
+    [0.97, 68],
+    [1.00, 30]
+
+  ]
+
+};
+
+
+// ==========================================
+// 4. SETUP
+// ==========================================
+
+function setup() {
+
+  createCanvas(windowWidth, windowHeight);
+
+  pixelDensity(1);
+
+  frameRate(30);
+
+  textFont("Alan Sans");
+
+  selectShape("jar");
+
+  document.fonts.load('300 14px "Alan Sans"');
+
+}
+
+
+// ==========================================
+// 5. GENERATE SHAPE
+// ==========================================
+
+function getProfileWidth(t) {
+
+  let profile = profiles[currentShape];
+
+  for (let i = 0; i < profile.length - 1; i++) {
+
+    let [a, w1] = profile[i];
+    let [b, w2] = profile[i + 1];
+
+    if (t >= a && t <= b) {
+
+      let amount = map(t, a, b, 0, 1);
+
+      // Smooth curve interpolation
+
+      amount = amount * amount * (3 - 2 * amount);
+
+      let result = lerp(w1, w2, amount);
+
+      if (currentShape === "totem") {
+        result *= 1.27;
+      }
+
+      return result;
+
+    }
+
+  }
+
+  return profile[profile.length - 1][1];
+
+}
+
+
+function selectShape(shape) {
+
+  currentShape = shape;
+
+  targetWidths = [];
+
+  for (let i = 0; i < LAYERS; i++) {
+
+    let t = i / (LAYERS - 1);
+
+    targetWidths.push(getProfileWidth(t));
+
+  }
+
+  if (layerWidths.length !== LAYERS) {
+    layerWidths = [...targetWidths];
+  }
+
+  activeLayers = LAYERS;
+
+  previousRow = null;
+
+  document.getElementById("jar")
+    .classList.toggle("active", shape === "jar");
+
+  document.getElementById("totem")
+    .classList.toggle("active", shape === "totem");
+
+}
+
+
+function resetVessel() {
+
+  selectShape(currentShape);
+
+  // Start with three coils.
+
+  activeLayers = 3;
+
+  glyphPositions.clear();
+
+  previousRow = null;
+
+}
+
+
+// ==========================================
+// 6. MAIN DRAW LOOP
+// ==========================================
+
+function draw() {
+
+  background(currentStudio.color);
+
+  scaleFactor = min(
+    width / DESIGN_WIDTH,
+    (height - 140) / DESIGN_HEIGHT
+  );
+
+  scaleFactor = max(scaleFactor, 0.1);
+
+  offsetX = (width - DESIGN_WIDTH * scaleFactor) / 2;
+
+  offsetY = (height - DESIGN_HEIGHT * scaleFactor) / 2;
+
+  if (cameraStarted) {
+
+    updateHandInteraction();
+
+  } else {
+
+    updateMouseInteraction();
+
+  }
+
+  // Smooth shape transformation
+
+  for (let i = 0; i < LAYERS; i++) {
+
+    layerWidths[i] = lerp(
+      layerWidths[i],
+      targetWidths[i],
+      0.15
+    );
+
+  }
+
+  push();
+
+  translate(offsetX, offsetY);
+
+  scale(scaleFactor);
+
+  drawTiles();
+
+  drawTypography();
+
+  pop();
+
+  document.getElementById("status").textContent =
+    activeLayers + " / " + LAYERS +
+    " layers · " +
+    (cameraStarted ? hands.length + " hands" : "Mouse mode");
+
+}
+
+
+// ==========================================
+// 7. WHITE CERAMIC TILES
+// ==========================================
+
+function drawTiles() {
+
+  let ctx = drawingContext;
+
+  for (let i = 0; i < activeLayers; i++) {
+
+    let w = layerWidths[i];
+
+    let y = BASE_Y - i * ROW_HEIGHT;
+
+    ctx.save();
+
+    // Soft shadow under each coil
+
+    ctx.shadowColor = "rgba(20, 10, 5, 0.30)";
+
+    ctx.shadowBlur = 4;
+
+    ctx.shadowOffsetY = 2.5;
+
+    // Subtle white ceramic gradient
+
+    let gradient = ctx.createLinearGradient(
+      0,
+      y - ROW_HEIGHT / 2,
+      0,
+      y + ROW_HEIGHT / 2
+    );
+
+    gradient.addColorStop(0, "#fffefa");
+    gradient.addColorStop(0.85, "#f8f7f1");
+    gradient.addColorStop(1, "#e2e0d7");
+
+    ctx.fillStyle = gradient;
+
+    ctx.fillRect(
+      CENTER_X - w / 2,
+      y - ROW_HEIGHT / 2,
+      w,
+      ROW_HEIGHT - 0.5
+    );
+
+    ctx.restore();
+
+  }
+
+}
+
+
+// ==========================================
+// 8. TYPOGRAPHY LAYOUT
+// ==========================================
+
+// Calculate how much text fits inside each tile.
+
+function calculateRows(fontSize) {
+
+  let ctx = drawingContext;
+
+  ctx.font = '300 ' + fontSize + 'px "Alan Sans", sans-serif';
+
+  let rows = [];
+
+  let cursor = 0;
+
+  // Read from top to bottom.
+
+  for (let i = activeLayers - 1; i >= 0; i--) {
+
+    let availableWidth = max(0, layerWidths[i] - 14);
+
+    while (interviewText[cursor] === " ") {
+      cursor++;
+    }
+
+    let start = cursor;
+
+    let end = start;
+
+    let line = "";
+
+    let lastSpace = -1;
+
+    while (end < interviewText.length) {
+
+      let character = interviewText[end];
+
+      let candidate = line + character;
+
+      if (ctx.measureText(candidate).width > availableWidth) {
+        break;
+      }
+
+      line = candidate;
+
+      if (character === " ") {
+        lastSpace = end;
+      }
+
+      end++;
+
+    }
+
+    // Keep words together whenever possible.
+
+    if (
+      end < interviewText.length &&
+      interviewText[end] !== " " &&
+      interviewText[end - 1] !== " " &&
+      lastSpace > start
+    ) {
+
+      end = lastSpace;
+
+      line = interviewText.slice(start, end);
+
+    }
+
+    rows.push({
+
+      layer: i,
+
+      start: start,
+
+      text: line.trimEnd(),
+
+      width: availableWidth,
+
+      y: BASE_Y - i * ROW_HEIGHT
+
+    });
+
+    cursor = end;
+
+  }
+
+  return {
+
+    rows: rows,
+
+    cursor: cursor
+
+  };
+
+}
+
+
+// ==========================================
+// 9. DYNAMIC TYPOGRAPHY
+// ==========================================
+
+function drawTypography() {
+
+  let ctx = drawingContext;
+
+  let fontSize = currentShape === "jar" ? 13 : 11.3;
+
+  let layout = calculateRows(fontSize);
+
+  // When the vessel is complete, reduce the font slightly
+  // if the whole interview does not fit.
+
+  if (activeLayers === LAYERS) {
+
+    while (
+
+      layout.cursor < interviewText.length &&
+
+      fontSize > 8.5
+
+    ) {
+
+      fontSize -= 0.3;
+
+      layout = calculateRows(fontSize);
+
+    }
+
+  }
+
+  ctx.save();
+
+  // Keep moving typography inside the white tiles.
+
+  ctx.beginPath();
+
+  for (let i = 0; i < activeLayers; i++) {
+
+    let w = layerWidths[i];
+
+    let y = BASE_Y - i * ROW_HEIGHT;
+
+    ctx.rect(
+      CENTER_X - w / 2,
+      y - ROW_HEIGHT / 2,
+      w,
+      ROW_HEIGHT
+    );
+
+  }
+
+  ctx.clip();
+
+  ctx.font = '300 ' + fontSize + 'px "Alan Sans", sans-serif';
+
+  ctx.fillStyle = "#302e2a";
+
+  ctx.textAlign = "center";
+
+  ctx.textBaseline = "middle";
+
+  let activeGlyphs = new Set();
+
+  for (let row of layout.rows) {
+
+    let characters = row.text.split("");
+
+    if (characters.length === 0) continue;
+
+    let totalWidth = 0;
+
+    let letterWidths = [];
+
+    let spaces = 0;
+
+    for (let character of characters) {
+
+      let w = ctx.measureText(character).width;
+
+      letterWidths.push(w);
+
+      totalWidth += w;
+
+      if (character === " ") spaces++;
+
+    }
+
+    // Letter spacing changes with the vessel's width.
+
+    let gapCount = max(
+      1,
+      characters.length - 1 + spaces * 1.3
+    );
+
+    let spacing = constrain(
+
+      (row.width - totalWidth) / gapCount,
+
+      0,
+
+      fontSize * 0.7
+
+    );
+
+    let actualWidth = totalWidth +
+      spacing * (characters.length - 1 + spaces * 1.3);
+
+    let x = CENTER_X - actualWidth / 2;
+
+    for (let j = 0; j < characters.length; j++) {
+
+      let character = characters[j];
+
+      let targetX = x + letterWidths[j] / 2;
+
+      let targetY = row.y;
+
+      let id = row.start + j;
+
+      if (character !== " ") {
+
+        activeGlyphs.add(id);
+
+        if (!glyphPositions.has(id)) {
+
+          glyphPositions.set(id, {
+
+            x: targetX,
+
+            y: targetY
+
+          });
+
+        }
+
+        let glyph = glyphPositions.get(id);
+
+        // Each letter moves smoothly when the shape changes.
+
+        glyph.x = lerp(glyph.x, targetX, 0.2);
+
+        glyph.y = lerp(glyph.y, targetY, 0.2);
+
+        ctx.fillText(
+          character,
+          glyph.x,
+          glyph.y
+        );
+
+      }
+
+      x += letterWidths[j] + spacing;
+
+      if (character === " ") {
+        x += spacing * 1.3;
+      }
+
+    }
+
+  }
+
+  // Remove letters that are no longer visible.
+
+  for (let id of glyphPositions.keys()) {
+
+    if (!activeGlyphs.has(id)) {
+
+      glyphPositions.delete(id);
+
+    }
+
+  }
+
+  ctx.restore();
+
+}
+
+
+// ==========================================
+// 10. SCULPTING THE VESSEL
+// ==========================================
+
+function shapeLayer(row, newWidth) {
+
+  row = constrain(row, 0, LAYERS - 1);
+
+  newWidth = constrain(
+
+    newWidth,
+
+    MIN_WIDTH,
+
+    MAX_WIDTH
+
+  );
+
+  let index = round(row);
+
+  // Moving upwards reveals new coils.
+
+  if (index >= activeLayers) {
+
+    activeLayers = index + 1;
+
+  }
+
+  let start = previousRow === null
+    ? row
+    : previousRow;
+
+  if (abs(start - row) > 6) {
+
+    start = row + Math.sign(start - row) * 6;
+
+  }
+
+  // Affect neighbouring layers for organic transitions.
+
+  for (let i = 0; i < activeLayers; i++) {
+
+    let distance;
+
+    if (i < min(start, row)) {
+
+      distance = min(start, row) - i;
+
+    } else if (i > max(start, row)) {
+
+      distance = i - max(start, row);
+
+    } else {
+
+      distance = 0;
+
+    }
+
+    if (distance < 3) {
+
+      let influence = exp(
+
+        -distance * distance / 2.5
+
+      );
+
+      targetWidths[i] = lerp(
+
+        targetWidths[i],
+
+        newWidth,
+
+        0.3 * influence
+
+      );
+
+    }
+
+  }
+
+  previousRow = row;
+
+}
+
+
+// ==========================================
+// 11. MOUSE INTERACTION
+// ==========================================
+
+function updateMouseInteraction() {
+
+  if (!mouseIsPressed) {
+
+    previousRow = null;
+
+    return;
+
+  }
+
+  // Ignore UI buttons.
+
+  if (
+    mouseY < 95 ||
+    mouseY > height - 65
+  ) return;
+
+  let x = (mouseX - offsetX) / scaleFactor;
+
+  let y = (mouseY - offsetY) / scaleFactor;
+
+  // Mouse height determines which coil is being sculpted.
+
+  let row = (BASE_Y - y) / ROW_HEIGHT;
+
+  // Distance from centre determines vessel width.
+
+  let newWidth = abs(x - CENTER_X) * 2;
+
+  shapeLayer(row, newWidth);
+
+}
+
+
+// ==========================================
+// 12. START CAMERA
+// ==========================================
+
+async function startCamera() {
+
+  if (cameraLoading) return;
+
+  if (cameraStarted) {
+
+    stopCamera();
+
+    return;
+
+  }
+
+  cameraLoading = true;
+
+  let button = document.getElementById("camera-button");
+
+  button.textContent = "Opening Camera...";
+
+  try {
+
+    stream = await navigator.mediaDevices.getUserMedia({
+
+      audio: false,
+
+      video: {
+
+        width: { ideal: 640 },
+
+        height: { ideal: 480 }
+
+      }
+
+    });
+
+    video = document.getElementById("webcam");
+
+    video.srcObject = stream;
+
+    await video.play();
+
+    document.getElementById("camera-preview")
+      .style.display = "block";
+
+    button.textContent = "Loading HandPose...";
+
+    handPose = ml5.handPose({
+
+      maxHands: 2,
+
+      modelType: "lite",
+
+      flipped: false
+
+    });
+
+    await handPose.ready;
+
+    cameraStarted = true;
+
+    cameraLoading = false;
+
+    button.textContent = "Disable Hands";
+
+    document.getElementById("instruction").textContent =
+
+      "Move both hands vertically to sculpt. Open to widen, close to narrow.";
+
+    runHandDetection();
+
+  } catch (error) {
+
+    console.error(error);
+
+    stopCamera();
+
+    alert("Camera or HandPose error: " + error.message);
+
+  }
+
+}
+
+
+// ==========================================
+// 13. HAND DETECTION
+// ==========================================
+
+async function runHandDetection() {
+
+  if (!cameraStarted) return;
+
+  try {
+
+    hands = await handPose.detect(video);
+
+    if (cameraStarted) {
+
+      setTimeout(runHandDetection, 35);
+
+    }
+
+  } catch (error) {
+
+    console.error(error);
+
+    stopCamera();
+
+  }
+
+}
+
+
+function getPalm(hand) {
+
+  let k = hand.keypoints;
+
+  return {
+
+    x: (
+
+      k[0].x +
+
+      k[5].x +
+
+      k[9].x +
+
+      k[13].x +
+
+      k[17].x
+
+    ) / 5,
+
+    y: (
+
+      k[0].y +
+
+      k[5].y +
+
+      k[9].y +
+
+      k[13].y +
+
+      k[17].y
+
+    ) / 5,
+
+    size: dist(
+
+      k[0].x,
+
+      k[0].y,
+
+      k[9].x,
+
+      k[9].y
+
+    )
+
+  };
+
+}
+
+
+// ==========================================
+// 14. HAND INTERACTION
+// ==========================================
+
+function updateHandInteraction() {
+
+  // No hands = no transformation.
+
+  if (hands.length < 2) {
+
+    previousRow = null;
+
+    smoothHandWidth = null;
+
+    smoothHandRow = null;
+
+    return;
+
+  }
+
+  let palmA = getPalm(hands[0]);
+
+  let palmB = getPalm(hands[1]);
+
+  let palmSize = (palmA.size + palmB.size) / 2;
+
+  if (palmSize < 5) return;
+
+  // Horizontal distance between hands.
+
+  let handDistance = abs(palmA.x - palmB.x);
+
+  let handRatio = handDistance / palmSize;
+
+  // Open hands = wider coil.
+  // Close hands = narrower coil.
+
+  let newWidth = map(
+
+    handRatio,
+
+    1.0,
+
+    6.3,
+
+    MIN_WIDTH,
+
+    MAX_WIDTH,
+
+    true
+
+  );
+
+  // Vertical midpoint of both hands.
+
+  let handCenterY = (
+
+    palmA.y + palmB.y
+
+  ) / 2;
+
+  let normalizedY = handCenterY / video.videoHeight;
+
+  // Higher hands = higher layer.
+
+  let row = map(
+
+    normalizedY,
+
+    0.87,
+
+    0.13,
+
+    0,
+
+    LAYERS - 1,
+
+    true
+
+  );
+
+  if (smoothHandWidth === null) {
+
+    smoothHandWidth = newWidth;
+
+    smoothHandRow = row;
+
+  }
+
+  smoothHandWidth = lerp(
+
+    smoothHandWidth,
+
+    newWidth,
+
+    0.12
+
+  );
+
+  smoothHandRow = lerp(
+
+    smoothHandRow,
+
+    row,
+
+    0.12
+
+  );
+
+  shapeLayer(
+
+    smoothHandRow,
+
+    smoothHandWidth
+
+  );
+
+}
+
+
+// ==========================================
+// 15. STOP CAMERA
+// ==========================================
+
+function stopCamera() {
+
+  cameraStarted = false;
+
+  cameraLoading = false;
+
+  hands = [];
+
+  if (stream) {
+
+    stream.getTracks().forEach(track => track.stop());
+
+    stream = null;
+
+  }
+
+  if (video) {
+
+    video.srcObject = null;
+
+  }
+
+  document.getElementById("camera-preview")
+    .style.display = "none";
+
+  document.getElementById("camera-button")
+    .textContent = "Enable Hands";
+
+  document.getElementById("instruction")
+    .textContent = "Drag to shape the vessel.";
+
+}
+
+
+// ==========================================
+// 16. FUTURE TANGRAM CONNECTION
+// ==========================================
+
+function setStudio(studioName) {
+
+  if (!studioData[studioName]) return;
+
+  currentStudio = studioData[studioName];
+
+  interviewText = currentStudio.text
+    .replace(/\s+/g, " ")
+    .trim();
+
+  document.body.style.background = currentStudio.color;
+
+  document.getElementById("artist").textContent =
+
+    currentStudio.artist;
+
+  glyphPositions.clear();
+
+}
+
+
+// ==========================================
+// 17. KEYBOARD CONTROLS
+// ==========================================
+
+function keyPressed() {
+
+  if (key === "1") selectShape("jar");
+
+  if (key === "2") selectShape("totem");
+
+  if (key === "r" || key === "R") resetVessel();
+
+  if (key === "c" || key === "C") startCamera();
+
+}
+
+
+function windowResized() {
+
+  resizeCanvas(windowWidth, windowHeight);
+
+}
+
+</script>
+
+</body>
+</html>
